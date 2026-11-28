@@ -15,7 +15,20 @@ return {
     { "<leader>fh", function() require("telescope.builtin").help_tags() end, desc = "Telescope help tags" },
   },
   config = function()
-    require("telescope").setup({})
+    -- Include dotfiles/dot-folders (e.g. nvim/.config/...) but never .git
+    local vimgrep_arguments = { unpack(require("telescope.config").values.vimgrep_arguments) }
+    vim.list_extend(vimgrep_arguments, { "--hidden", "--glob", "!**/.git/*" })
+
+    require("telescope").setup({
+      defaults = {
+        vimgrep_arguments = vimgrep_arguments, -- used by live_grep / grep_string
+      },
+      pickers = {
+        find_files = {
+          find_command = { "fd", "--type", "f", "--hidden", "--exclude", ".git", "--color", "never" },
+        },
+      },
+    })
     pcall(require("telescope").load_extension, "fzf")
   end,
 }
