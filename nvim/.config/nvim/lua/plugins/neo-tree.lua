@@ -9,11 +9,12 @@ return {
       "nvim-tree/nvim-web-devicons", -- file icons (needs a Nerd Font in the terminal)
     },
     lazy = false, -- neo-tree will lazily load itself
+    -- Option (Alt) shortcuts. Needs iTerm2 Profiles > Keys > "Left Option key" = "Esc+".
     keys = {
-      { "<leader>e", "<cmd>Neotree toggle reveal<cr>", desc = "Explorer: toggle (reveal current file)" },
-      { "<leader>o", "<cmd>Neotree focus<cr>", desc = "Explorer: focus" },
-      { "<leader>ge", "<cmd>Neotree float git_status<cr>", desc = "Explorer: git status" },
-      { "<leader>be", "<cmd>Neotree float buffers<cr>", desc = "Explorer: open buffers" },
+      { "<M-e>", "<cmd>Neotree toggle reveal<cr>", desc = "Explorer: toggle (reveal current file)" },
+      { "<M-o>", "<cmd>Neotree focus<cr>", desc = "Explorer: focus" },
+      { "<M-g>", "<cmd>Neotree float git_status<cr>", desc = "Explorer: git status" },
+      { "<M-b>", "<cmd>Neotree float buffers<cr>", desc = "Explorer: open buffers" },
     },
     opts = {
       close_if_last_window = true, -- don't leave the tree as the only window

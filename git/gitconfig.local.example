@@ -1,0 +1,15 @@
+# ~/.gitconfig.local — machine/identity-specific git config.
+# NOT tracked in ~/dotfiles (keeps emails out of the public repo).
+# Included at the end of ~/.gitconfig, so anything here wins.
+# Created by setup/git.sh from ~/dotfiles/git/gitconfig.local.example
+
+[user]
+	name = __GIT_NAME__
+	email = __GIT_EMAIL__
+
+# Per-folder identities (only apply inside git repos under that folder).
+# Each target file just needs a [user] section with name/email.
+# [includeIf "gitdir:~/Projects/"]
+# 	path = ~/Projects/.gitconfig
+# [includeIf "gitdir:~/Work/"]
+# 	path = ~/Work/.gitconfig

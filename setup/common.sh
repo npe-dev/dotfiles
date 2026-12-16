@@ -114,23 +114,31 @@ safe_stow() {
 
     cd "$HOME/dotfiles" || return 1
 
-    # Remove any existing symlinks we own so re-runs are clean
-    stow -D -t "$HOME" "$@" 2>/dev/null || true
-
-    # Back up real files/dirs that would conflict (not symlinks)
-    local ts target
+    # Back up anything in $HOME that would block the links: real files and
+    # symlinks Stow doesn't own (e.g. a hand-made ~/.git-hooks/pre-commit).
+    # Dry-run first; nothing is unlinked until the real restow below, and
+    # Stow aborts the whole run on conflict, so a failure never leaves you
+    # with fewer links than before.
+    local ts target pass
     ts="$(date +%Y%m%d-%H%M%S)"
-    while IFS= read -r target; do
-        [[ -z "$target" ]] && continue
-        if [[ -e "$HOME/$target" && ! -L "$HOME/$target" ]]; then
-            warning "Backing up existing ~/$target -> ~/${target}.bak-$ts"
-            mv "$HOME/$target" "$HOME/${target}.bak-$ts"
-        fi
-    done < <(stow -n -t "$HOME" "$@" 2>&1 \
-                | grep "existing target" \
-                | sed -E 's/.*over existing target (.+) since.*/\1/')
+    for pass in 1 2 3; do
+        local conflicts
+        conflicts="$(stow -n -R -t "$HOME" "$@" 2>&1 \
+            | sed -nE \
+                -e 's/.*over existing target (.+) since.*/\1/p' \
+                -e 's/.*existing target is [^:]+: (.+)$/\1/p')"
+        [[ -z "$conflicts" ]] && break
+        while IFS= read -r target; do
+            [[ -z "$target" ]] && continue
+            if [[ -e "$HOME/$target" || -L "$HOME/$target" ]]; then
+                warning "Backing up existing ~/$target -> ~/${target}.bak-$ts"
+                mv "$HOME/$target" "$HOME/${target}.bak-$ts"
+            fi
+        done <<< "$conflicts"
+    done
 
-    if stow -t "$HOME" "$@"; then
+    # -R (restow) = unlink + relink in one run, so re-runs are clean
+    if stow -R -t "$HOME" "$@"; then
         success "Dotfiles symlinked successfully!"
     else
         error "Failed to create symlinks with Stow"

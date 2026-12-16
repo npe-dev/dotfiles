@@ -23,8 +23,7 @@ alias kgy="kubectl get -o yaml"
 
 # # Clusters alias
 alias testkube="kubectl config use-context test"
-alias infrakube="kubectl config use-context infra"
-alias prodkube="kubectl config use-context prod"
+# infrakube / prodkube are functions (functions.zsh): switch context + aws-vault login
 alias uskube="kubectl config use-context prod-us"
 alias cakube="kubectl config use-context prod-ca"
 alias chkube="kubectl config use-context prod-ch"

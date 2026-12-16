@@ -65,7 +65,17 @@ fi
 # safe_stow backs up any pre-existing real files (e.g. the default ~/.zshrc
 # the Oh My Zsh installer writes) so the symlinks never conflict.
 info "🔗 Creating symlinks with Stow..."
-safe_stow zsh aws starship nvim || exit 1
+safe_stow zsh aws starship nvim git tmux || exit 1
+echo
+
+# Tmux plugin manager + plugins (needs ~/.tmux.conf stowed above)
+info "🪟 Setting up Tmux..."
+source "$HOME/dotfiles/setup/tmux.sh"
+echo
+
+# Git identity (~/.gitconfig.local is untracked; created from a template)
+info "🔧 Setting up Git identity..."
+source "$HOME/dotfiles/setup/git.sh"
 echo
 
 # Create config file if it doesn't exist

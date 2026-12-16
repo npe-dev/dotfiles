@@ -1,0 +1,2 @@
+# Not linked into $HOME: copied to ~/.gitconfig.local by setup/git.sh
+gitconfig\.local\.example

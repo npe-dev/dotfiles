@@ -1,0 +1,79 @@
+# ~/.gitconfig — shared git config (stowed from ~/dotfiles/git)
+# Identity, per-folder emails and machine-specific bits live in
+# ~/.gitconfig.local (untracked), included at the bottom.
+# Several settings adapted from https://github.com/nicksp/dotfiles
+
+[core]
+	excludesFile = ~/.gitignore_global
+	hooksPath = ~/.git-hooks
+
+[init]
+	defaultBranch = main
+
+[column]
+	# Put list output (e.g. `git branch`) into columns
+	ui = auto
+
+[branch]
+	# Most recently changed branches first
+	sort = -committerdate
+
+[fetch]
+	# Drop local refs to branches deleted on the remote
+	prune = true
+
+[push]
+	# `git push` on a new branch just works: same-name branch, upstream set automatically
+	default = current
+	autoSetupRemote = true
+	# Make `--force-with-lease` refuse if you never pulled the remote tip you're overwriting
+	useForceIfIncludes = true
+
+[rebase]
+	# Stash/unstash a dirty tree around a rebase
+	autoStash = true
+	# Apply fixup!/squash! commits automatically in `rebase -i`
+	autoSquash = true
+	# Move stacked branches along with the one being rebased
+	updateRefs = true
+
+[merge]
+	# Conflict markers also show the common ancestor (base) version
+	conflictStyle = zdiff3
+
+[rerere]
+	# Remember conflict resolutions and replay them
+	enabled = true
+
+[diff]
+	algorithm = histogram
+	# Highlight moved lines differently from added/removed ones
+	colorMoved = default
+	colorMovedWS = allow-indentation-change
+
+[log]
+	date = iso
+
+[alias]
+	s        = status -sb
+	d        = diff
+	dc       = diff --cached
+	cm       = commit -m
+	# Add staged changes to the last commit, keep its message
+	amend    = commit --amend --no-edit
+	puf      = push --force-with-lease
+	# Compact graph log: git l (30), git l -100, git l --all
+	l        = "!f() { git log --graph --pretty=format:'%C(magenta)%h%C(auto)%d%Creset %s %C(blue bold)— %cr <%an>%Creset' ${1:--30}; }; f"
+	# Undo last commit, keep its changes staged
+	undo     = reset --soft HEAD~1
+	# Unstage everything, keep the changes
+	unstage  = restore --staged .
+	# Files with merge conflicts
+	wtf      = diff --name-only --diff-filter=U
+	# Branches you worked on recently
+	recent   = for-each-ref --sort=-committerdate --count=10 --format='%(color:blue)%(refname:short)%(color:reset)  %(color:yellow)%(committerdate:relative)%(color:reset)' refs/heads/
+	aliases  = config --get-regexp ^alias\\.
+
+# Keep last so identity / per-folder overrides win
+[include]
+	path = ~/.gitconfig.local

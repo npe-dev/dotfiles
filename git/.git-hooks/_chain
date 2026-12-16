@@ -1,0 +1,20 @@
+#!/bin/sh
+# Global git hook dispatcher (core.hooksPath=~/.git-hooks).
+# Runs the repo-local .git/hooks/<name> if present, so per-repo hooks
+# (husky, pre-commit, ...) keep working despite the global hooksPath.
+HOOK_NAME=$(basename "$0")
+LOCAL_HOOK="$(git rev-parse --git-common-dir)/hooks/$HOOK_NAME"
+
+if [ -x "$LOCAL_HOOK" ]; then
+  "$LOCAL_HOOK" "$@" || exit $?
+fi
+
+# Prepend ticket number (e.g. DEVOPS-123) from branch name to commit message
+if [ "$HOOK_NAME" = "prepare-commit-msg" ]; then
+  case "$2" in merge|squash) exit 0 ;; esac
+  TICKET=$(git symbolic-ref --short HEAD 2>/dev/null | grep -oE '[A-Z]+-[0-9]+' | head -1)
+  if [ -n "$TICKET" ] && ! grep -q "$TICKET" "$1"; then
+    sed -i.bak "1s/^/[$TICKET] /" "$1" && rm -f "$1.bak"
+  fi
+fi
+exit 0
