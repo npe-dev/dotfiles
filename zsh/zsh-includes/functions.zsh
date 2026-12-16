@@ -351,3 +351,21 @@ awsauth() {
     rest=("$@")
     aws-vault exec "${flags[@]}" "$profile" "${rest[@]}"
 }
+
+# Switch kubectl context, then make sure we're in a matching aws-vault session.
+# Skips the login when already in a valid session for that profile.
+# Extra args go to aws-vault, e.g. `prodkube --duration 8h`.
+_kube_vault() {
+    local context="$1" profile="$2"; shift 2
+    kubectl config use-context "$context" || return
+
+    if [[ "$AWS_VAULT" == "$profile" && -n "$AWS_CREDENTIAL_EXPIRATION" \
+          && "$AWS_CREDENTIAL_EXPIRATION" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]]; then
+        echo "Already in aws-vault $profile session (expires $AWS_CREDENTIAL_EXPIRATION)"
+        return 0
+    fi
+    aws-vault exec "$@" "$profile"
+}
+
+prodkube()  { _kube_vault prod  prod  "$@"; }
+infrakube() { _kube_vault infra infra "$@"; }

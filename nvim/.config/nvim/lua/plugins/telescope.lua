@@ -8,11 +8,23 @@ return {
     { "nvim-telescope/telescope-fzf-native.nvim", build = "make" },
   },
   cmd = "Telescope",
+  -- Finders on Option (Alt); needs iTerm2 Left Option key = "Esc+".
+  -- Option+g / Option+b are taken by neo-tree (see neo-tree.lua).
   keys = {
-    { "<leader>ff", function() require("telescope.builtin").find_files() end, desc = "Telescope find files" },
-    { "<leader>fg", function() require("telescope.builtin").live_grep() end, desc = "Telescope live grep" },
-    { "<leader>fb", function() require("telescope.builtin").buffers() end, desc = "Telescope buffers" },
-    { "<leader>fh", function() require("telescope.builtin").help_tags() end, desc = "Telescope help tags" },
+    { "<M-f>", function() require("telescope.builtin").find_files() end, desc = "Telescope find files" },
+    { "<M-s>", function() require("telescope.builtin").live_grep() end, desc = "Telescope live grep" },
+    { "<M-l>", function() require("telescope.builtin").buffers() end, desc = "Telescope buffers" },
+    { "<M-h>", function() require("telescope.builtin").help_tags() end, desc = "Telescope help tags" },
+    {
+      "<leader>sb",
+      function()
+        require("telescope.builtin").current_buffer_fuzzy_find(
+          require("telescope.themes").get_dropdown({ previewer = false })
+        )
+      end,
+      desc = "Search in current file",
+    },
+    { "<leader>cx", function() require("telescope.builtin").diagnostics() end, desc = "Diagnostics list" },
   },
   config = function()
     -- Include dotfiles/dot-folders (e.g. nvim/.config/...) but never .git
