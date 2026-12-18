@@ -64,8 +64,16 @@ fi
 # Symlink dotfiles with Stow
 # safe_stow backs up any pre-existing real files (e.g. the default ~/.zshrc
 # the Oh My Zsh installer writes) so the symlinks never conflict.
+# Pre-create Herdr's config dirs as real directories so Stow links only the
+# individual tracked files inside them. Without this, on a fresh machine Stow
+# would "fold" and symlink the whole ~/.config/herdr-app dir into the repo,
+# and Herdr's runtime files (sockets, logs, telemetry, data) would be written
+# straight into your dotfiles.
+mkdir -p "$HOME/.config/herdr" \
+         "$HOME/.config/herdr-app/themes" \
+         "$HOME/.config/herdr-app/layouts"
 info "🔗 Creating symlinks with Stow..."
-safe_stow zsh aws starship nvim git tmux || exit 1
+safe_stow zsh aws starship nvim git tmux herdr || exit 1
 echo
 
 # Tmux plugin manager + plugins (needs ~/.tmux.conf stowed above)

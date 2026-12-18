@@ -46,7 +46,7 @@ The setup script will:
 6. Install the Starship prompt
 7. Install NVM (Node Version Manager) and Node.js LTS
 8. Optionally install work-specific tools (aws-vault, lazygit, sops, etc.)
-9. Create symlinks using GNU Stow for the zsh, aws, starship, nvim, and git configs
+9. Create symlinks using GNU Stow for the zsh, aws, starship, nvim, git, tmux, and herdr configs
 10. Create `~/.gitconfig.local` (git name/email, untracked) from `git/gitconfig.local.example`
 11. Create a config file from template for environment variables
 
@@ -56,7 +56,7 @@ If you prefer manual control, use GNU Stow to create symlinks:
 
 ```bash
 # Link specific configurations
-stow -t ~ zsh aws starship nvim git
+stow -t ~ zsh aws starship nvim git tmux herdr
 
 # Unlink if needed
 stow -D -t ~ zsh
@@ -133,6 +133,15 @@ You can also run individual setup scripts if you only need specific components:
 │   ├── nvm.sh               # NVM and Node.js installer
 │   ├── optional-tools.sh    # Optional work-specific tools
 │   └── aws.sh               # Generate ~/.aws/config + aws-vault/EKS setup
+├── herdr/                    # Herdr terminal/agent app config (Stow package)
+│   └── .config/
+│       ├── herdr/
+│       │   └── config.toml  # Stow-linked to ~/.config/herdr/config.toml
+│       └── herdr-app/       # Only authored files; runtime state is not tracked
+│           ├── settings.json  # Zoom, sounds, font, terminal prefs
+│           ├── keys.json      # Keybindings
+│           ├── themes/        # atom-one-dark, win98
+│           └── layouts/       # main, terminals, win98 (skips runtime .state/)
 ├── starship/                 # Starship prompt configuration (Stow package)
 │   └── .config/
 │       └── starship.toml    # Stow-linked to ~/.config/starship.toml
