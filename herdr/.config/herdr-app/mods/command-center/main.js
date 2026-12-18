@@ -5,7 +5,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import {
-  exec, theme, appHome, readTextFile, checking, setBadge, window as hwin, watchFolder,
+  exec, theme, appHome, readTextFile, checking, setBadge, window as hwin,
 } from "herdr";
 
 const SYNC_MS = 60 * 1000;      // drive the sync this often while visible
@@ -54,21 +54,17 @@ function fmtClock(iso) {
 export default class CommandCenter extends View {
   init(_props, cx) {
     this.d = {};
+    this.sig = "";
     this.loadedAt = 0;
     this.at = null;
     if (checking()) return;
     this.reload(cx);
     this.sync(cx, false);
-    // Watch the data folder; a reclaimed/failed watch falls back to a gentle poll.
-    cx.spawn(async (cx) => {
-      for (;;) {
-        let changed;
-        try { changed = await watchFolder(this.dataDir()); } catch { changed = null; }
-        if (changed === null) await new Promise((r) => cx.timer.after(15000, () => r()));
-        this.reload(cx);
-      }
-    });
+    // The mod drives the sync and reloads once it finishes (see sync()), so there is no
+    // folder watch to storm on hq-sync's own writes. A slow reload still picks up a run
+    // started elsewhere (a terminal), and repaints only if the data actually changed.
     cx.timer.every(SYNC_MS, (cx) => { if (hwin()?.visible !== false) this.sync(cx, false); });
+    cx.timer.every(30000, (cx) => this.reload(cx));
   }
 
   dataDir() { return `${appHome()}/mods/command-center/data`; }
@@ -83,9 +79,19 @@ export default class CommandCenter extends View {
           next[f] = text ? JSON.parse(text) : (this.d[f] ?? null);
         } catch { next[f] = this.d[f] ?? null; }
       }
+      // Repaint only when the content that the UI shows changed. Fold the volatile
+      // status timestamps down to per-source errors so a plain re-sync (same data,
+      // new ok_at/seconds) does not trigger a render.
+      const stable = { ...next };
+      if (stable.status) stable.status = Object.fromEntries(
+        Object.entries(stable.status).map(([k, v]) => [k, v?.error ?? null]));
+      const sig = JSON.stringify(stable);
       this.d = next;
-      this.loadedAt = Date.now();
+      this.loadedAt = this.loadedAt || Date.now();
       this.at = this.freshestSync();
+      if (sig === this.sig) return;   // nothing the panel shows has changed: no repaint
+      this.sig = sig;
+      this.loadedAt = Date.now();
       setBadge(this.needsYou() > 0 ? String(this.needsYou()) : null);
       cx.notify();
     });
@@ -93,14 +99,14 @@ export default class CommandCenter extends View {
 
   sync(cx, force) {
     if (this.syncing) return;
+    this.syncing = true;
     cx.spawn(async (cx) => {
-      this.syncing = true; cx.notify();
       try {
         const args = force ? ["all"] : ["all", "--if-older", String(FRESH_S)];
         await exec(this.binPath(), args, { timeout: 600000 }).catch(() => null);
       } finally {
         this.syncing = false;
-        this.reload(cx);
+        this.reload(cx);   // repaints only if the data changed
       }
     });
   }
