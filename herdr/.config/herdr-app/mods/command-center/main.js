@@ -270,7 +270,6 @@ export default class CommandCenter extends View {
       );
 
     return v_flex().id("root").size_full().bg(t.canvas).p(18).gap(14).overflow_y_scroll()
-      .on_size_change((size, cx) => { this.size = size; cx.notify(); })
       .child(header)
       .child(tiles)
       .child(h_flex().gap(12).items_start()
