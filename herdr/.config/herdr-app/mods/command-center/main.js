@@ -122,6 +122,7 @@ export default class CommandCenter extends View {
   }
 
   issues() { return this.d.jira?.issues ?? []; }
+  watching() { return this.d.jira?.watching ?? []; }
   site() { return this.d.jira?.site ?? ""; }
   myMove() { return this.issues().filter((i) => MY_MOVE.has(i.status)); }
   needsYou() { return this.myMove().length + (this.d.slack?.mentions ?? 0); }
@@ -226,6 +227,25 @@ export default class CommandCenter extends View {
           .child(div().text_size(12.5).text_color(t.dim).child(this.loadedAt ? "no open tickets 🎉" : "loading…"))
       : v_flex().gap(12).children(STAGE_ORDER.filter((s) => byStage.get(s).length).map(section));
 
+    // ---- watching: every ticket I watch, most-recently-updated first
+    const watching = this.watching().slice().sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0));
+    const watchRow = (i) =>
+      h_flex().id(`w-${i.key}`).gap(10).items_center().py(4).px(6).rounded(6)
+        .hover((s) => s.bg(t.raised)).on_click(() => this.open(`${site}/browse/${i.key}`))
+        .child(div().size(7).rounded(4).bg(stageColor(t, stageOf(i), i.status)))
+        .child(div().w(104).text_size(12.5).font_semibold().text_color(t.accent).child(i.key))
+        .child(div().flex_1().truncate().text_size(13).text_color(t.foreground).child(i.summary ?? ""))
+        .child(div().w(120).truncate().text_size(11).text_color(t.dim).child(i.status ?? ""))
+        .child(div().w(44).text_size(11).text_color(t.dim).child(ago(Date.parse(i.updated || 0))));
+    const watchingCard = jerr ? null : v_flex().gap(8).p(16).rounded(12).bg(t.surface).border(1).border_color(t.border)
+      .child(h_flex().items_center()
+        .child(div().size(8).rounded(4).bg(t.accent).mr(8))
+        .child(H("Watching")).child(div().flex_1())
+        .child(div().text_size(12).text_color(t.dim).child(`${watching.length}${this.d.jira?.watchingMore ? "+" : ""}`)))
+      .child(watching.length === 0
+        ? div().text_size(12.5).text_color(t.dim).child(this.loadedAt ? "not watching anything" : "loading…")
+        : v_flex().gap(2).children(watching.map(watchRow)));
+
     // ---- calendar card
     const cal = this.d.calendar || {};
     const calErr = this.d.status?.cal?.error;
@@ -275,7 +295,7 @@ export default class CommandCenter extends View {
       .child(header)
       .child(tiles)
       .child(h_flex().gap(12).items_start()
-        .child(div().flex_1().child(board))
+        .child(v_flex().flex_1().gap(14).child(board).when(Boolean(watchingCard), (el) => el.child(watchingCard)))
         .child(v_flex().w(300).gap(14).child(calCard).child(tasksCard)));
   }
 }

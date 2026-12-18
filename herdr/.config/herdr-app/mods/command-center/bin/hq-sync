@@ -126,30 +126,38 @@ def shape_issue(node):
         "priority": (f.get("priority") or {}).get("name"),
         "parent": parent.get("key"),
         "parent_summary": (parent.get("fields") or {}).get("summary"),
+        "assignee": (f.get("assignee") or {}).get("displayName"),
         "updated": f.get("updated"),
     }
+
+
+def _jira_get(host, email, token, jql, fields, maxr=100):
+    from urllib.parse import quote
+    url = f"{host}/rest/api/3/search/jql?jql={quote(jql)}&maxResults={maxr}&fields={fields}"
+    r = subprocess.run(
+        ["curl", "-sS", "--max-time", "20", "-H", "Accept: application/json",
+         "-u", f"{email}:{token}", url],
+        capture_output=True, text=True, timeout=25, env=ENV)
+    if r.returncode != 0:
+        raise RuntimeError(f"curl {r.returncode}: {(r.stderr or r.stdout)[:200]}")
+    return json.loads(r.stdout)
 
 
 def sync_jira():
     j = CONFIG.get("jira") or {}
     if not (j.get("url") and j.get("email") and j.get("token")):
         raise RuntimeError("jira not configured")
-    from urllib.parse import quote
-    host = j["url"].rstrip("/")
-    fields = "summary,status,issuetype,priority,parent,updated"
-    jql = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
-    url = f"{host}/rest/api/3/search/jql?jql={quote(jql)}&maxResults=100&fields={fields}"
-    r = subprocess.run(
-        ["curl", "-sS", "--max-time", "20", "-H", "Accept: application/json",
-         "-u", f"{j['email']}:{j['token']}", url],
-        capture_output=True, text=True, timeout=25, env=ENV)
-    if r.returncode != 0:
-        raise RuntimeError(f"curl {r.returncode}: {(r.stderr or r.stdout)[:200]}")
-    data = json.loads(r.stdout)
-    issues = [shape_issue(n) for n in data.get("issues", [])]
-    write_json("jira.json", {"synced_at": now_iso(), "site": host,
-                             "issues": issues, "more": bool(data.get("nextPageToken"))})
-    return f"{len(issues)} issues"
+    host, email, token = j["url"].rstrip("/"), j["email"], j["token"]
+    fields = "summary,status,issuetype,priority,parent,updated,assignee"
+    mine = _jira_get(host, email, token,
+                     "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", fields)
+    watch = _jira_get(host, email, token, "watcher = currentUser() ORDER BY updated DESC", fields)
+    issues = [shape_issue(n) for n in mine.get("issues", [])]
+    watching = [shape_issue(n) for n in watch.get("issues", [])]
+    write_json("jira.json", {"synced_at": now_iso(), "site": host, "issues": issues,
+                             "watching": watching, "more": bool(mine.get("nextPageToken")),
+                             "watchingMore": bool(watch.get("nextPageToken"))})
+    return f"{len(issues)} issues, {len(watching)} watching"
 
 
 # ---------------------------------------------------------------- time tracking (MCP)
