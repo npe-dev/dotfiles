@@ -71,7 +71,8 @@ fi
 # straight into your dotfiles.
 mkdir -p "$HOME/.config/herdr" \
          "$HOME/.config/herdr-app/themes" \
-         "$HOME/.config/herdr-app/layouts"
+         "$HOME/.config/herdr-app/layouts" \
+         "$HOME/.config/herdr-app/mods/command-center"
 info "🔗 Creating symlinks with Stow..."
 safe_stow zsh aws starship nvim git tmux herdr || exit 1
 echo
@@ -91,6 +92,15 @@ if [ ! -f "$HOME/dotfiles/config" ]; then
     info "Creating config file from template..."
     cp "$HOME/dotfiles/config.example" "$HOME/dotfiles/config"
     warning "Please edit ~/dotfiles/config to set your environment variables"
+fi
+
+# Render the Herdr HQ dashboard config.json from the HQ_* vars in ~/dotfiles/config.
+# Secrets and service URLs live only in that (git-ignored) config file, never in the repo.
+info "🗂  Rendering Herdr HQ (command-center) config..."
+if bash "$HOME/dotfiles/setup/herdr.sh"; then
+    success "HQ config rendered."
+else
+    warning "Set the HQ_* vars in ~/dotfiles/config, then rerun setup/herdr.sh."
 fi
 
 echo

@@ -1,0 +1,12 @@
+{
+  "place": "none",
+  "title": "HQ",
+  "palette": [
+    {
+      "title": "Command Center (HQ)",
+      "command": "tab.new",
+      "args": { "mod": "command-center", "name": "HQ", "focus": true },
+      "words": "dashboard hq jira gocd slack calendar command center"
+    }
+  ]
+}

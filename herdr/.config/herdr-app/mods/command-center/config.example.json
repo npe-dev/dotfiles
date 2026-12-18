@@ -1,0 +1,6 @@
+{
+  "jira":         { "url": "", "email": "", "token": "" },
+  "gocd":         { "host": "", "user": "", "token": "" },
+  "slack":        { "token": "", "query": "is:unread" },
+  "timetracking": { "url": "", "token": "" }
+}
