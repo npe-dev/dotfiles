@@ -102,13 +102,15 @@ export default class CommandCenter extends View {
   sync(cx, force) {
     if (this.syncing) return;
     this.syncing = true;
+    cx.notify();   // show "syncing…" right away (uses the caller's live cx)
     cx.spawn(async (cx) => {
       try {
         const args = force ? ["all"] : ["all", "--if-older", String(FRESH_S)];
         await exec(this.binPath(), args, { timeout: 600000 }).catch(() => null);
       } finally {
         this.syncing = false;
-        this.reload(cx);   // repaints only if the data changed
+        this.reload(cx);   // repaints if the data changed
+        cx.notify();       // always clear the "syncing…" state
       }
     });
   }
@@ -153,9 +155,10 @@ export default class CommandCenter extends View {
       .child(div().text_size(20).font_bold().text_color(t.foreground).child("HQ"))
       .child(div().flex_1())
       .child(div().text_size(12).text_color(t.dim)
-        .child(this.at ? `updated ${agoText(this.at)}` : "loading…"))
-      .child(div().id("refresh").text_size(12).text_color(t.accent)
-        .hover((s) => s.text_color(t.foreground)).on_click(() => this.sync(cx, true)).child("↻ sync"));
+        .child(this.syncing ? "syncing…" : this.at ? `updated ${agoText(this.at)}` : "loading…"))
+      .child(div().id("refresh").text_size(12).text_color(this.syncing ? t.dim : t.accent)
+        .hover((s) => s.text_color(t.foreground))
+        .on_click((_e, cx) => this.sync(cx, true)).child("↻ sync"));
 
     // ---- tiles
     const g = this.d.gocd || {};
