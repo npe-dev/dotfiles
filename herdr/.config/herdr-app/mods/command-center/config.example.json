@@ -2,5 +2,6 @@
   "jira":         { "url": "", "email": "", "token": "" },
   "gocd":         { "host": "", "user": "", "token": "" },
   "slack":        { "token": "", "query": "is:unread" },
-  "timetracking": { "url": "", "token": "" }
+  "timetracking": { "url": "", "token": "", "taskBoard": 2 },
+  "calendar":     { "source": "off", "days": 2 }
 }

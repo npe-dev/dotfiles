@@ -6,3 +6,4 @@ zsh/.zsh-plugins/
 
 # Herdr HQ dashboard local config (urls + tokens)
 herdr/.config/herdr-app/mods/command-center/config.json
+herdr/.config/herdr-app/mods/command-center/data/

@@ -35,3 +35,7 @@ export HQ_SLACK_TOKEN=""
 export HQ_SLACK_QUERY="is:unread"
 export HQ_TIMETRACK_URL=""
 export HQ_TIMETRACK_TOKEN=""
+export HQ_TIMETRACK_BOARD="2"
+# Calendar: off | connector | macos | auto  (see mod README)
+export HQ_CAL_SOURCE="off"
+export HQ_CAL_DAYS="2"

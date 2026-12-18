@@ -23,11 +23,17 @@ jq -n \
   --arg gh "${HQ_GOCD_HOST:-}"      --arg gu "${HQ_GOCD_USER:-}"   --arg gt "${HQ_GOCD_TOKEN:-}" \
   --arg st "${HQ_SLACK_TOKEN:-}"    --arg sq "${HQ_SLACK_QUERY:-is:unread}" \
   --arg tu "${HQ_TIMETRACK_URL:-}"  --arg tt "${HQ_TIMETRACK_TOKEN:-}" \
+  --argjson tb "${HQ_TIMETRACK_BOARD:-2}" \
+  --arg cs "${HQ_CAL_SOURCE:-off}" --argjson cd "${HQ_CAL_DAYS:-2}" \
   '{
      jira:         { url: $ju, email: $je, token: $jt },
      gocd:         { host: $gh, user: $gu, token: $gt },
      slack:        { token: $st, query: $sq },
-     timetracking: { url: $tu, token: $tt }
+     timetracking: { url: $tu, token: $tt, taskBoard: $tb },
+     calendar:     { source: $cs, days: $cd }
    }' > "$DEST"
 chmod 600 "$DEST"
+
+# The sync engine writes its snapshots here; keep the dir present (git-ignored).
+mkdir -p "$(dirname "$DEST")/data/logs"
 echo "herdr.sh: wrote $DEST"

@@ -1,0 +1,442 @@
+#!/usr/bin/env python3
+"""hq-sync: refresh the HQ command-center's data from config.json.
+
+  hq-sync all   [--if-older S]   every source whose file is older than S seconds
+  hq-sync jira  [--if-older S]   my open Jira issues (direct REST, token in config.json)
+  hq-sync time  [--if-older S]   today's tracked time + running timer + task board (MCP)
+  hq-sync cal   [--if-older S]   calendar, via a headless `claude` Google Calendar connector
+  hq-sync gocd  [--if-older S]   failing pipelines (optional)
+  hq-sync slack [--if-older S]   unread/mention count (optional)
+  hq-sync status                 print status.json
+
+Design (mirrors the colleague's HQ): the mod never fetches; it reads data/*.json and
+watches the folder, and the visible pane calls this with --if-older. Every write is
+atomic; a failed source keeps its last good file and records the error in status.json.
+The calendar source runs a headless `claude -p --model haiku` with hooks off, makes the
+Google Calendar MCP call, parses the *tool result* from the stream (never the model's
+words), then deletes that run's session files. No tokens for the calendar touch disk.
+"""
+import datetime as dt
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+# Resolve only the file name, not the parents: `bin/` is a stow symlink into the
+# dotfiles repo, but config.json + data/ live in the *live* mod dir next to it, so
+# follow the invocation path (which the mod gives as the live path) without resolving.
+MOD = Path(__file__).parent.parent                    # .../mods/command-center (live)
+DATA = MOD / "data"
+LOGS = MOD / "data" / "logs"
+CONFIG = json.loads((MOD / "config.json").read_text()) if (MOD / "config.json").exists() else {}
+KEY_RE = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
+ENV = {**os.environ, "PATH": "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")}
+
+
+def now_iso():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def write_json(name, value):
+    DATA.mkdir(parents=True, exist_ok=True)
+    tmp = DATA / f".{name}.tmp"
+    tmp.write_text(json.dumps(value, indent=1, ensure_ascii=False))
+    os.replace(tmp, DATA / name)
+
+
+def read_json(name, default=None):
+    try:
+        return json.loads((DATA / name).read_text())
+    except Exception:
+        return default
+
+
+def set_status(source, **fields):
+    LOGS.mkdir(parents=True, exist_ok=True)
+    with open(LOGS / "status.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        status = read_json("status.json", {}) or {}
+        entry = status.get(source, {})
+        entry.update(fields)
+        status[source] = entry
+        write_json("status.json", status)
+
+
+def age_of(name):
+    try:
+        return time.time() - (DATA / name).stat().st_mtime
+    except FileNotFoundError:
+        return float("inf")
+
+
+class Busy(Exception):
+    pass
+
+
+def locked(source):
+    LOGS.mkdir(parents=True, exist_ok=True)
+    handle = open(LOGS / f"{source}.lock", "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        raise Busy(source)
+    return handle
+
+
+def log(source, message):
+    LOGS.mkdir(parents=True, exist_ok=True)
+    with open(LOGS / f"{source}.log", "a") as f:
+        f.write(f"{now_iso()} {message}\n")
+
+
+def curl_json(url, headers=(), data=None, timeout=25):
+    args = ["curl", "-sS", "--max-time", "20", "-H", "Accept: application/json"]
+    for h in headers:
+        args += ["-H", h]
+    if data is not None:
+        args += ["--data", data]
+    args.append(url)
+    r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=ENV)
+    if r.returncode != 0:
+        raise RuntimeError(f"curl {r.returncode}: {(r.stderr or r.stdout)[:200]}")
+    return json.loads(r.stdout)
+
+
+# ---------------------------------------------------------------- Jira (direct REST)
+
+def shape_issue(node):
+    f = node.get("fields", {})
+    status = f.get("status") or {}
+    parent = f.get("parent") or {}
+    return {
+        "key": node.get("key"),
+        "summary": f.get("summary"),
+        "status": status.get("name"),
+        "category": (status.get("statusCategory") or {}).get("key"),
+        "type": (f.get("issuetype") or {}).get("name"),
+        "priority": (f.get("priority") or {}).get("name"),
+        "parent": parent.get("key"),
+        "parent_summary": (parent.get("fields") or {}).get("summary"),
+        "updated": f.get("updated"),
+    }
+
+
+def sync_jira():
+    j = CONFIG.get("jira") or {}
+    if not (j.get("url") and j.get("email") and j.get("token")):
+        raise RuntimeError("jira not configured")
+    from urllib.parse import quote
+    host = j["url"].rstrip("/")
+    fields = "summary,status,issuetype,priority,parent,updated"
+    jql = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
+    url = f"{host}/rest/api/3/search/jql?jql={quote(jql)}&maxResults=100&fields={fields}"
+    r = subprocess.run(
+        ["curl", "-sS", "--max-time", "20", "-H", "Accept: application/json",
+         "-u", f"{j['email']}:{j['token']}", url],
+        capture_output=True, text=True, timeout=25, env=ENV)
+    if r.returncode != 0:
+        raise RuntimeError(f"curl {r.returncode}: {(r.stderr or r.stdout)[:200]}")
+    data = json.loads(r.stdout)
+    issues = [shape_issue(n) for n in data.get("issues", [])]
+    write_json("jira.json", {"synced_at": now_iso(), "site": host,
+                             "issues": issues, "more": bool(data.get("nextPageToken"))})
+    return f"{len(issues)} issues"
+
+
+# ---------------------------------------------------------------- time tracking (MCP)
+
+def mcp_tool(url, token, name, arguments):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": name, "arguments": arguments}})
+    env = curl_json(url, headers=[f"Authorization: Bearer {token}",
+                                  "Accept: application/json, text/event-stream",
+                                  "Content-Type: application/json"], data=body)
+    if env.get("error"):
+        raise RuntimeError(env["error"].get("message", "mcp error"))
+    content = (env.get("result") or {}).get("content") or []
+    text = content[0].get("text") if content else None
+    return json.loads(text) if text else env.get("result")
+
+
+def sync_time():
+    tcfg = CONFIG.get("timetracking") or {}
+    if not (tcfg.get("url") and tcfg.get("token")):
+        raise RuntimeError("timetracking not configured")
+    url, token = tcfg["url"], tcfg["token"]
+    board = tcfg.get("taskBoard", 2)
+    day = dt.date.today().isoformat()
+    web = re.sub(r"/api/mcp.*$", "", url)
+
+    summary = mcp_tool(url, token, "time_summary", {"start_date": day, "end_date": day})
+    timer = mcp_tool(url, token, "get_running_timer", {})
+    running = None
+    r = (timer.get("entry") or timer) if (timer or {}).get("running") else None
+    if r:
+        running = {"what": r.get("description") or r.get("task") or r.get("task_title") or "timer running",
+                   "project": r.get("project") or r.get("project_name") or "",
+                   "startedAt": r.get("start_time") or r.get("started_at")}
+    write_json("time.json", {"synced_at": now_iso(),
+                             "today": (summary or {}).get("total_label", "0m"),
+                             "topProject": ((summary or {}).get("projects") or [{}])[0].get("project"),
+                             "running": running, "web": web})
+
+    tasks = mcp_tool(url, token, "list_tasks", {"board_id": board})
+    cols = {c.get("name", "").lower(): c for c in (tasks or {}).get("columns", [])}
+    pick = lambda n: [t["title"] for t in (cols.get(n, {}).get("tasks") or []) if not t.get("completed")]
+    write_json("tasks.json", {"synced_at": now_iso(), "board": (tasks or {}).get("board", {}).get("name", ""),
+                              "inProgress": pick("in progress"), "todo": pick("todo"), "web": web})
+    return f"{(summary or {}).get('total_label', '0m')} today, {len(pick('todo'))} todo"
+
+
+# ---------------------------------------------------------------- GoCD / Slack (optional)
+
+def sync_gocd():
+    g = CONFIG.get("gocd") or {}
+    if not (g.get("host") and g.get("user") and g.get("token")):
+        raise RuntimeError("gocd not configured")
+    r = subprocess.run(
+        ["curl", "-sS", "--max-time", "20", "-H", "Accept: application/vnd.go.cd+json",
+         "-u", f"{g['user']}:{g['token']}", f"{g['host'].rstrip('/')}/go/api/dashboard"],
+        capture_output=True, text=True, timeout=25, env=ENV)
+    if r.returncode != 0:
+        raise RuntimeError(f"curl {r.returncode}: {(r.stderr or r.stdout)[:200]}")
+    d = json.loads(r.stdout)
+    failing = []
+    for grp in (d.get("_embedded") or {}).get("pipeline_groups", []):
+        for p in (grp.get("_embedded") or {}).get("pipelines", []):
+            inst = ((p.get("_embedded") or {}).get("instances") or [{}])[0]
+            stages = (inst.get("_embedded") or {}).get("stages", [])
+            if any(s.get("status") in ("Failed", "Failing") for s in stages):
+                failing.append(p.get("name"))
+    write_json("gocd.json", {"synced_at": now_iso(), "failing": len(failing), "names": failing[:8]})
+    return f"{len(failing)} failing"
+
+
+def sync_slack():
+    s = CONFIG.get("slack") or {}
+    if not s.get("token"):
+        raise RuntimeError("slack not configured")
+    from urllib.parse import quote
+    q = s.get("query", "is:unread")
+    d = curl_json(f"https://slack.com/api/search.messages?query={quote(q)}&count=1",
+                  headers=[f"Authorization: Bearer {s['token']}"])
+    if not d.get("ok"):
+        raise RuntimeError(d.get("error", "slack error"))
+    write_json("slack.json", {"synced_at": now_iso(),
+                              "mentions": (d.get("messages") or {}).get("total", 0)})
+    return f"{(d.get('messages') or {}).get('total', 0)} unread"
+
+
+# ---------------------------------------------------------------- Calendar (connector)
+
+CAL_TOOL = "mcp__claude_ai_Google_Calendar__list_events"
+
+
+def forget_session(session):
+    if not session or not re.fullmatch(r"[0-9a-f-]{36}", session):
+        return
+    for project in (Path.home() / ".claude" / "projects").glob("*"):
+        for path in project.glob(f"{session}*"):
+            shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
+
+
+# The Google Calendar connector, run headless. Returns the event list, or None when no
+# such tool is available in this `claude` (so the caller can fall back to macOS Calendar).
+def connector_events(days):
+    today = dt.datetime.now().astimezone()
+    start = today.replace(hour=0, minute=0, second=0, microsecond=0)
+    end = start + dt.timedelta(days=days)
+    args = {"calendarId": "primary", "startTime": start.isoformat(timespec="seconds"),
+            "endTime": end.isoformat(timespec="seconds")}
+    prompt = ("You are a data fetcher. Load the tool with ToolSearch if needed, then call the tool "
+              f"`{CAL_TOOL.split('__')[-1]}` exactly once with exactly these arguments (copy verbatim, "
+              f"add nothing): {json.dumps(args)}. Do not read files, do not retry, do not summarize. "
+              "When it returns, reply with the single word DONE.")
+    cmd = ["claude", "-p", "--model", "haiku", "--settings", json.dumps({"disableAllHooks": True}),
+           "--output-format", "stream-json", "--verbose", "--allowedTools", CAL_TOOL, "--", prompt]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=420, cwd=str(MOD),
+                       stdin=subprocess.DEVNULL, env=ENV)
+    if LOGS.exists():
+        (LOGS / "cal.last.jsonl").write_text(r.stdout)
+    uses, results, session, have_tool = {}, {}, None, False
+    for line in r.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        session = session or event.get("session_id")
+        if event.get("type") == "system" and CAL_TOOL in (event.get("tools") or []):
+            have_tool = True
+        content = (event.get("message") or {}).get("content") or []
+        if not isinstance(content, list):
+            continue
+        for c in content:
+            if c.get("type") == "tool_use":
+                uses[c["id"]] = c["name"]
+            elif c.get("type") == "tool_result":
+                body = c.get("content")
+                txt = body if isinstance(body, str) else "".join(x.get("text", "") for x in body or [])
+                results[c["tool_use_id"]] = (txt, bool(c.get("is_error")))
+    try:
+        payload = None
+        for uid, name in uses.items():
+            if name == CAL_TOOL and uid in results:
+                payload, err = results[uid]
+                if err:
+                    raise RuntimeError(f"connector error: {payload[:200]}")
+                break
+        if payload is None:
+            if not have_tool:
+                return None  # no Google Calendar connector in this claude
+            raise RuntimeError(f"calendar call not made (exit {r.returncode}): {(r.stderr or r.stdout)[-200:]}")
+        saved = re.search(r"saved to:? (/\S+?\.(?:txt|json))", payload)
+        if saved and Path(saved.group(1)).exists():
+            payload = Path(saved.group(1)).read_text()
+        events = []
+        for e in json.loads(payload).get("events", []):
+            if e.get("status") == "cancelled":
+                continue
+            st, en = e.get("start") or {}, e.get("end") or {}
+            events.append({
+                "summary": e.get("summary") or "(no title)",
+                "start": st.get("dateTime") or st.get("date"),
+                "end": en.get("dateTime") or en.get("date"),
+                "all_day": "date" in st,
+                "free": e.get("availability") == "AVAILABILITY_FREE" or e.get("transparency") == "transparent",
+                "link": e.get("hangoutLink") or ((e.get("conferenceData") or {}).get("entryPoints") or [{}])[0].get("uri"),
+                "url": e.get("htmlLink"),
+            })
+        events.sort(key=lambda e: e["start"] or "")
+        return events
+    finally:
+        forget_session(session)
+
+
+# macOS Calendar.app via AppleScript. Needs Automation permission for the host app.
+# Epoch trick: in AppleScript (someDate - (current date)) is seconds, so
+# epoch(d) = now_epoch + (d - now).
+def macos_events(days):
+    script = f'''
+      set nowE to (do shell script "date +%s") as integer
+      set now to current date
+      set d0 to now - (time of now)
+      set d1 to d0 + ({days} * 86400)
+      set out to ""
+      tell application "Calendar"
+        repeat with c in calendars
+          repeat with e in (every event of c whose start date is greater than or equal to d0 and start date is less than d1)
+            set sE to nowE + ((start date of e) - now)
+            set eE to nowE + ((end date of e) - now)
+            set ad to "0"
+            try
+              if allday event of e then set ad to "1"
+            end try
+            set out to out & sE & "\t" & eE & "\t" & ad & "\t" & (summary of e) & linefeed
+          end repeat
+        end repeat
+      end tell
+      return out'''
+    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=25, env=ENV)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or "osascript failed").strip()[:200])
+    events = []
+    for line in r.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 4:
+            continue
+        try:
+            s_ms, e_ms = int(parts[0]), int(parts[1])
+        except ValueError:
+            continue
+        events.append({
+            "summary": parts[3] or "(no title)",
+            "start": dt.datetime.fromtimestamp(s_ms).astimezone().isoformat(timespec="seconds"),
+            "end": dt.datetime.fromtimestamp(e_ms).astimezone().isoformat(timespec="seconds"),
+            "all_day": parts[2] == "1", "free": False, "link": None, "url": None,
+        })
+    events.sort(key=lambda e: e["start"] or "")
+    return events
+
+
+def sync_cal():
+    cal = CONFIG.get("calendar") or {}
+    days = cal.get("days", 2)
+    # off by default: neither path works unmaintained here — the connector needs a Google
+    # Calendar connector in `claude`, macOS needs Herdr's Automation permission. Opt in via config.
+    source = cal.get("source", "off")  # auto | connector | macos | off
+    if source == "off":
+        write_json("calendar.json", {"synced_at": now_iso(), "events": [], "source": "off"})
+        return "off"
+    events, used = None, None
+    if source in ("auto", "connector"):
+        events = connector_events(days)
+        if events is not None:
+            used = "connector"
+        elif source == "connector":
+            raise RuntimeError("no Google Calendar connector in this claude (enable one, or set calendar.source)")
+    if events is None:  # auto fallback, or source == macos
+        events = macos_events(days)
+        used = "macos"
+    write_json("calendar.json", {"synced_at": now_iso(), "events": events, "source": used})
+    return f"{len(events)} events ({used})"
+
+
+# ---------------------------------------------------------------- main
+
+SOURCES = {"jira": (sync_jira, "jira.json"), "time": (sync_time, "time.json"),
+           "cal": (sync_cal, "calendar.json"), "gocd": (sync_gocd, "gocd.json"),
+           "slack": (sync_slack, "slack.json")}
+
+
+def run_source(source, if_older):
+    fn, marker = SOURCES[source]
+    if if_older is not None and age_of(marker) < if_older:
+        return f"{source}: fresh"
+    try:
+        lock = locked(source)
+    except Busy:
+        return f"{source}: already running"
+    started = time.time()
+    set_status(source, running=True, started_at=now_iso())
+    try:
+        detail = fn()
+        set_status(source, running=False, ok_at=now_iso(), error=None, detail=detail,
+                   seconds=round(time.time() - started, 1))
+        log(source, f"ok {detail}")
+        return f"{source}: {detail}"
+    except Exception as e:
+        set_status(source, running=False, error=str(e)[:400], error_at=now_iso())
+        log(source, f"ERROR {e}")
+        return f"{source}: ERROR {e}"
+    finally:
+        lock.close()
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    cmd, rest = argv[0], argv[1:]
+    if_older = float(rest[rest.index("--if-older") + 1]) if "--if-older" in rest else None
+    if cmd == "status":
+        print(json.dumps(read_json("status.json", {}), indent=1))
+        return 0
+    targets = list(SOURCES) if cmd == "all" else [cmd]
+    if any(t not in SOURCES for t in targets):
+        print(f"unknown source: {cmd}", file=sys.stderr)
+        return 2
+    import concurrent.futures as cf
+    with cf.ThreadPoolExecutor(max_workers=len(targets)) as pool:
+        for line in pool.map(lambda t: run_source(t, if_older), targets):
+            print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
