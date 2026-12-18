@@ -151,7 +151,9 @@ def sync_jira():
     fields = "summary,status,issuetype,priority,parent,updated,assignee"
     mine = _jira_get(host, email, token,
                      "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", fields)
-    watch = _jira_get(host, email, token, "watcher = currentUser() ORDER BY updated DESC", fields)
+    watch = _jira_get(host, email, token,
+                      'watcher = currentUser() AND status not in ("Closed", "Released", "Tentatively Closed", "Done") '
+                      'ORDER BY updated DESC', fields)
     issues = [shape_issue(n) for n in mine.get("issues", [])]
     watching = [shape_issue(n) for n in watch.get("issues", [])]
     write_json("jira.json", {"synced_at": now_iso(), "site": host, "issues": issues,
