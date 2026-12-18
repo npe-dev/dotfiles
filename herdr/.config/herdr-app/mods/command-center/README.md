@@ -9,11 +9,15 @@ from the command palette (⌘⇧P → "Command Center (HQ)").
 ## Architecture: sync engine + reader
 
 The mod itself never fetches. A small sync engine, **`bin/hq-sync`** (Python),
-pulls every source and writes snapshots to **`data/*.json`** atomically, with a
-`data/status.json` recording each source's last ok/error. The mod reads those
-files, watches the `data/` folder, and the visible pane drives `hq-sync` on a
-timer (`all --if-older 170`). This keeps the UI non-blocking, shares one fetch
-across panes, and keeps the last good data when a source fails.
+pulls every source and writes snapshots to **`~/.cache/herdr-command-center/*.json`**
+atomically, with a `status.json` recording each source's last ok/error. The mod
+reads those files and the visible pane drives `hq-sync` on a timer (every 15 min,
+`all --if-older`). This keeps the UI non-blocking and keeps the last good data
+when a source fails.
+
+The data dir lives **outside** the mod folder on purpose: Herdr hot-reloads (and
+re-mounts, resetting scroll) a mod whenever any file under `mods/<name>/` changes,
+so writing snapshots there would make the panel flicker on every sync.
 
 ```sh
 bin/hq-sync all      # refresh every source
@@ -21,7 +25,7 @@ bin/hq-sync jira     # just one
 bin/hq-sync status   # print data/status.json
 ```
 
-`data/` is created at runtime and is git-ignored and never stowed.
+The cache dir is created at runtime; nothing under it is in git.
 
 ## Configuration — no secrets in git
 

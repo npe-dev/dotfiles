@@ -34,6 +34,7 @@ jq -n \
    }' > "$DEST"
 chmod 600 "$DEST"
 
-# The sync engine writes its snapshots here; keep the dir present (git-ignored).
-mkdir -p "$(dirname "$DEST")/data/logs"
+# The sync engine writes its snapshots OUTSIDE the mod folder (writes under
+# mods/<name>/ trigger Herdr's hot reload and re-mount the panel).
+mkdir -p "$HOME/.cache/herdr-command-center/logs"
 echo "herdr.sh: wrote $DEST"

@@ -5,11 +5,11 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import {
-  exec, theme, appHome, readTextFile, checking, setBadge, window as hwin,
+  exec, theme, home, appHome, readTextFile, checking, setBadge, window as hwin,
 } from "herdr";
 
-const SYNC_MS = 60 * 1000;      // drive the sync this often while visible
-const FRESH_S = 170;            // but only refresh sources older than this (seconds)
+const SYNC_MS = 15 * 60 * 1000; // drive the sync this often while visible
+const FRESH_S = 15 * 60 - 20;   // but only refresh sources older than this (seconds)
 const AGING_DAYS = 7;           // an In-Progress ticket untouched this long is "aging"
 const DATA_FILES = ["jira", "time", "tasks", "calendar", "gocd", "slack", "status"];
 
@@ -67,7 +67,9 @@ export default class CommandCenter extends View {
     cx.timer.every(30000, (cx) => this.reload(cx));
   }
 
-  dataDir() { return `${appHome()}/mods/command-center/data`; }
+  // Outside the mod folder on purpose — see bin/hq-sync. Writes under mods/<name>/
+  // trigger Herdr's hot reload, which re-mounts the panel (scroll jumps to top).
+  dataDir() { return `${home()}/.cache/herdr-command-center`; }
   binPath() { return `${appHome()}/mods/command-center/bin/hq-sync`; }
 
   reload(cx) {

@@ -28,11 +28,14 @@ import time
 from pathlib import Path
 
 # Resolve only the file name, not the parents: `bin/` is a stow symlink into the
-# dotfiles repo, but config.json + data/ live in the *live* mod dir next to it, so
-# follow the invocation path (which the mod gives as the live path) without resolving.
-MOD = Path(__file__).parent.parent                    # .../mods/command-center (live)
-DATA = MOD / "data"
-LOGS = MOD / "data" / "logs"
+# dotfiles repo, but config.json lives in the *live* mod dir next to it, so follow
+# the invocation path (the mod gives the live path) without resolving.
+MOD = Path(__file__).parent.parent                    # .../mods/command-center (live), for config.json
+# Data lives OUTSIDE the mod folder: Herdr hot-reloads (and re-mounts) a mod when
+# any file under mods/<name>/ changes, so writing snapshots there resets the panel
+# on every sync. Keep them in the cache dir instead.
+DATA = Path.home() / ".cache" / "herdr-command-center"
+LOGS = DATA / "logs"
 CONFIG = json.loads((MOD / "config.json").read_text()) if (MOD / "config.json").exists() else {}
 KEY_RE = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
 ENV = {**os.environ, "PATH": "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")}
