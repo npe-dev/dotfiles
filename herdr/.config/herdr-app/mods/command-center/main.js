@@ -150,7 +150,7 @@ export default class CommandCenter extends View {
       .child(div().text_size(20).font_bold().text_color(t.foreground).child("HQ"))
       .child(div().flex_1())
       .child(div().text_size(12).text_color(t.dim)
-        .child(this.syncing ? "syncing…" : this.at ? `updated ${agoText(this.at)}` : "loading…"))
+        .child(this.at ? `updated ${agoText(this.at)}` : "loading…"))
       .child(div().id("refresh").text_size(12).text_color(t.accent)
         .hover((s) => s.text_color(t.foreground)).on_click(() => this.sync(cx, true)).child("↻ sync"));
 
