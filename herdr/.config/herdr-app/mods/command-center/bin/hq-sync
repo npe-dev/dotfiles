@@ -113,6 +113,26 @@ def curl_json(url, headers=(), data=None, timeout=25):
 
 # ---------------------------------------------------------------- Jira (direct REST)
 
+def shape_links(f):
+    out = []
+    for l in f.get("issuelinks") or []:
+        t = l.get("type") or {}
+        li, rel = (l.get("inwardIssue"), t.get("inward")) if l.get("inwardIssue") \
+            else (l.get("outwardIssue"), t.get("outward"))
+        if not li:
+            continue
+        lf = li.get("fields") or {}
+        st = lf.get("status") or {}
+        out.append({
+            "rel": rel,
+            "key": li.get("key"),
+            "summary": lf.get("summary"),
+            "status": st.get("name"),
+            "category": (st.get("statusCategory") or {}).get("key"),
+        })
+    return out
+
+
 def shape_issue(node):
     f = node.get("fields", {})
     status = f.get("status") or {}
@@ -128,6 +148,7 @@ def shape_issue(node):
         "parent_summary": (parent.get("fields") or {}).get("summary"),
         "assignee": (f.get("assignee") or {}).get("displayName"),
         "updated": f.get("updated"),
+        "links": shape_links(f),
     }
 
 
@@ -148,7 +169,7 @@ def sync_jira():
     if not (j.get("url") and j.get("email") and j.get("token")):
         raise RuntimeError("jira not configured")
     host, email, token = j["url"].rstrip("/"), j["email"], j["token"]
-    fields = "summary,status,issuetype,priority,parent,updated,assignee"
+    fields = "summary,status,issuetype,priority,parent,updated,assignee,issuelinks"
     mine = _jira_get(host, email, token,
                      "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", fields)
     watch = _jira_get(host, email, token,
