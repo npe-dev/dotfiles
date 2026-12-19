@@ -368,6 +368,6 @@ export default class CommandCenter extends View {
         .child(v_flex().flex_1().gap(14).child(board)
           .when(Boolean(linkedCard), (el) => el.child(linkedCard))
           .when(Boolean(watchingCard), (el) => el.child(watchingCard)))
-        .child(v_flex().w(300).gap(14).child(calCard).child(tasksCard).child(sessionsCard)));
+        .child(v_flex().w(300).gap(14).child(sessionsCard).child(calCard).child(tasksCard)));
   }
 }
