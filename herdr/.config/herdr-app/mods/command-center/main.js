@@ -57,6 +57,8 @@ export default class CommandCenter extends View {
     this.sig = "";
     this.loadedAt = 0;
     this.at = null;
+    try { this.folded = new Set(JSON.parse(localStorage.getItem("hq.folded") || "[]")); }
+    catch { this.folded = new Set(); }
     if (checking()) return;
     this.reload(cx);
     this.sync(cx, false);
@@ -130,6 +132,14 @@ export default class CommandCenter extends View {
   needsYou() { return this.myMove().length + (this.d.slack?.mentions ?? 0); }
   sessions() { return this.d.sessions?.sessions ?? []; }
   open(url) { if (url) exec("open", [url]).catch(() => {}); }
+
+  // Fold/unfold a panel by key; persists so it survives reloads.
+  toggleFold(key, cx) {
+    if (!this.folded) this.folded = new Set();
+    this.folded.has(key) ? this.folded.delete(key) : this.folded.add(key);
+    try { localStorage.setItem("hq.folded", JSON.stringify([...this.folded])); } catch { /* ignore */ }
+    cx.notify();
+  }
 
   // Resume a Claude Code session in a new Herdr tab, in the folder it ran in.
   resume(s) {
@@ -229,14 +239,23 @@ export default class CommandCenter extends View {
         .when(!mine, (el) => el.child(div().text_size(11).text_color(t.dim).child(ago(upd))));
     };
 
+    // A panel with a clickable header (chevron) that folds/unfolds its body.
+    const card = (key, dot, title, right, body) => {
+      const open = !(this.folded && this.folded.has(key));
+      return v_flex().gap(8).p(16).rounded(12).bg(t.surface).border(1).border_color(t.border)
+        .child(h_flex().id(`hd-${key}`).items_center().on_click((_e, cx) => this.toggleFold(key, cx)).hover((s) => s.opacity(0.9))
+          .child(div().w(14).flex_none().text_size(10).text_color(t.dim).child(open ? "▾" : "▸"))
+          .when(Boolean(dot), (el) => el.child(div().size(8).rounded(4).bg(dot).mr(8)))
+          .child(H(title)).child(div().flex_1())
+          .when(right != null, (el) => el.child(right)))
+        .when(open, (el) => el.child(body));
+    };
+
     const section = (s) => {
       const list = byStage.get(s);
-      return v_flex().gap(8).p(16).rounded(12).bg(t.surface).border(1).border_color(t.border)
-        .child(h_flex().items_center()
-          .child(div().size(8).rounded(4).bg(stageColor(t, s)).mr(8))
-          .child(H(STAGE_LABEL[s])).child(div().flex_1())
-          .child(div().text_size(12).text_color(t.dim).child(String(list.length))))
-        .child(v_flex().gap(2).children(list.map(row)));
+      return card(`stage:${s}`, stageColor(t, s), STAGE_LABEL[s],
+        div().text_size(12).text_color(t.dim).child(String(list.length)),
+        v_flex().gap(2).children(list.map(row)));
     };
 
     const board = jerr
@@ -267,12 +286,9 @@ export default class CommandCenter extends View {
               .child(div().truncate().text_size(11).font_semibold().text_color(stageColor(t, stageOf(l), l.status)).child(l.status ?? "?")))
             .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(l.summary ?? "")))));
     const linkedCard = jerr || linked.length === 0 ? null
-      : v_flex().gap(8).p(16).rounded(12).bg(t.surface).border(1).border_color(t.border)
-          .child(h_flex().items_center()
-            .child(div().size(8).rounded(4).bg(t.working).mr(8))
-            .child(H("Linked")).child(div().flex_1())
-            .child(div().text_size(12).text_color(t.dim).child(String(linked.length))))
-          .child(v_flex().gap(2).children(linked.map(linkRow)));
+      : card("linked", t.working, "Linked",
+          div().text_size(12).text_color(t.dim).child(String(linked.length)),
+          v_flex().gap(2).children(linked.map(linkRow)));
 
     // ---- watching: every ticket I watch, most-recently-updated first
     const watching = this.watching().slice().sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0));
@@ -284,12 +300,9 @@ export default class CommandCenter extends View {
         .child(div().flex_1().truncate().text_size(13).text_color(t.foreground).child(i.summary ?? ""))
         .child(div().w(120).truncate().text_size(11).text_color(t.dim).child(i.status ?? ""))
         .child(div().w(44).text_size(11).text_color(t.dim).child(ago(Date.parse(i.updated || 0))));
-    const watchingCard = jerr ? null : v_flex().gap(8).p(16).rounded(12).bg(t.surface).border(1).border_color(t.border)
-      .child(h_flex().items_center()
-        .child(div().size(8).rounded(4).bg(t.accent).mr(8))
-        .child(H("Watching")).child(div().flex_1())
-        .child(div().text_size(12).text_color(t.dim).child(`${watching.length}${this.d.jira?.watchingMore ? "+" : ""}`)))
-      .child(watching.length === 0
+    const watchingCard = jerr ? null : card("watching", t.accent, "Watching",
+      div().text_size(12).text_color(t.dim).child(`${watching.length}${this.d.jira?.watchingMore ? "+" : ""}`),
+      watching.length === 0
         ? div().text_size(12.5).text_color(t.dim).child(this.loadedAt ? "not watching anything" : "loading…")
         : v_flex().gap(2).children(watching.map(watchRow)));
 
@@ -299,17 +312,14 @@ export default class CommandCenter extends View {
     const events = (cal.events ?? []).filter((e) => {
       const end = Date.parse(e.end || e.start); return !isNaN(end) && end >= Date.now() - 3600000;
     }).slice(0, 8);
-    const calCard = v_flex().gap(8).p(16).rounded(12).bg(t.surface).border(1).border_color(t.border)
-      .child(H("Next up"))
-      .child(
-        cal.source === "off" || (!cal.source && !cal.events) ? div().text_size(12.5).text_color(t.dim).child("calendar off — see README")
-        : calErr ? div().text_size(12.5).text_color(t.dim).child("calendar unavailable")
-        : events.length === 0 ? div().text_size(12.5).text_color(t.dim).child("nothing on the calendar")
-        : v_flex().gap(6).children(events.map((e) =>
-            h_flex().gap(10).items_center()
-              .child(div().w(52).text_size(12).text_color(t.accent).child(e.all_day ? "all day" : fmtClock(e.start)))
-              .child(div().flex_1().truncate().text_size(13).text_color(t.foreground).child(e.summary))))
-      );
+    const calCard = card("calendar", null, "Next up", null,
+      cal.source === "off" || (!cal.source && !cal.events) ? div().text_size(12.5).text_color(t.dim).child("calendar off — see README")
+      : calErr ? div().text_size(12.5).text_color(t.dim).child("calendar unavailable")
+      : events.length === 0 ? div().text_size(12.5).text_color(t.dim).child("nothing on the calendar")
+      : v_flex().gap(6).children(events.map((e) =>
+          h_flex().gap(10).items_center()
+            .child(div().w(52).text_size(12).text_color(t.accent).child(e.all_day ? "all day" : fmtClock(e.start)))
+            .child(div().flex_1().truncate().text_size(13).text_color(t.foreground).child(e.summary)))));
 
     // ---- tasks card (time-tracking Work board)
     const tk = this.d.tasks || {};
@@ -326,17 +336,14 @@ export default class CommandCenter extends View {
               h_flex().gap(8).items_center()
                 .child(div().size(6).rounded(3).bg(color))
                 .child(div().flex_1().truncate().text_size(12.5).text_color(t.foreground).child(title)))));
-    const tasksCard = v_flex().gap(10).p(16).rounded(12).bg(t.surface).border(1).border_color(t.border)
-      .child(h_flex().items_center()
-        .child(H("Tasks")).child(div().flex_1())
-        .child(div().id("tasks-open").text_size(11).text_color(t.accent)
-          .hover((s) => s.text_color(t.foreground)).on_click(() => this.open(tk.web)).child("open ↗")))
-      .child(
-        tkErr ? div().text_size(12.5).text_color(t.dim).child("tasks unavailable")
-        : v_flex().gap(12)
-            .child(taskGroup("In Progress", "▶", tk.inProgress ?? [], t.working))
-            .child(taskGroup("Todo", "○", tk.todo ?? [], t.accent))
-      );
+    const tasksRight = div().id("tasks-open").text_size(11).text_color(t.accent)
+      .hover((s) => s.text_color(t.foreground))
+      .on_click((_e, cx) => { cx.stop_propagation(); this.open(tk.web); }).child("open ↗");
+    const tasksCard = card("tasks", null, "Tasks", tasksRight,
+      tkErr ? div().text_size(12.5).text_color(t.dim).child("tasks unavailable")
+      : v_flex().gap(12)
+          .child(taskGroup("In Progress", "▶", tk.inProgress ?? [], t.working))
+          .child(taskGroup("Todo", "○", tk.todo ?? [], t.accent)));
 
     // ---- sessions card (Claude Code sessions, recent first — click to resume, ✕ to delete)
     const sess = this.sessions();
@@ -352,14 +359,11 @@ export default class CommandCenter extends View {
           .on_click((_e, cx) => this.delSession(s, cx)).child(armed ? "delete?" : "✕"));
     };
     const sessErr = this.d.status?.sessions?.error;
-    const sessionsCard = v_flex().gap(8).p(16).rounded(12).bg(t.surface).border(1).border_color(t.border)
-      .child(h_flex().items_center()
-        .child(H("Sessions")).child(div().flex_1())
-        .child(div().text_size(12).text_color(t.dim).child(String(sess.length))))
-      .child(
-        sessErr ? div().text_size(12.5).text_color(t.dim).child("sessions unavailable")
-        : sess.length === 0 ? div().text_size(12.5).text_color(t.dim).child(this.loadedAt ? "no recent sessions" : "loading…")
-        : v_flex().gap(2).children(sess.map(sessRow)));
+    const sessionsCard = card("sessions", null, "Sessions",
+      div().text_size(12).text_color(t.dim).child(String(sess.length)),
+      sessErr ? div().text_size(12.5).text_color(t.dim).child("sessions unavailable")
+      : sess.length === 0 ? div().text_size(12.5).text_color(t.dim).child(this.loadedAt ? "no recent sessions" : "loading…")
+      : v_flex().gap(2).children(sess.map(sessRow)));
 
     return v_flex().id("root").size_full().bg(t.canvas).p(18).gap(14).overflow_y_scroll()
       .child(header)
