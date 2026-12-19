@@ -421,11 +421,80 @@ def sync_cal():
     return f"{len(events)} events ({used})"
 
 
+# ---------------------------------------------------------------- Claude sessions
+
+# Reads only each transcript's head for a name + cwd, and caches by size+mtime.
+def _session_meta(path):
+    out = {"id": os.path.basename(path)[:-6], "title": None, "first": None, "cwd": None}
+    try:
+        with open(path, "rb") as fh:
+            lines = fh.read(200_000).decode("utf-8", "replace").splitlines()
+    except Exception:
+        return out
+    for line in lines:
+        try:
+            r = json.loads(line)
+        except Exception:
+            continue
+        if out["cwd"] is None and isinstance(r.get("cwd"), str):
+            out["cwd"] = r["cwd"]
+        if out["title"] is None and r.get("type") == "summary" and r.get("summary"):
+            out["title"] = str(r["summary"])[:120]
+        if out["first"] is None and r.get("type") == "user":
+            c = (r.get("message") or {}).get("content")
+            if isinstance(c, list):
+                c = " ".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
+            if isinstance(c, str):
+                c = c.strip()
+                if c and not c.startswith("<") and not c.startswith("Caveat:"):
+                    out["first"] = re.sub(r"\s+", " ", c)[:120]
+        if out["cwd"] and out["title"] and out["first"]:
+            break
+    return out
+
+
+def sync_sessions():
+    cfg = CONFIG.get("sessions") or {}
+    days, limit = cfg.get("days", 14), cfg.get("limit", 40)
+    base = Path.home() / ".claude" / "projects"
+    cutoff = time.time() - days * 86400
+    cache_path = DATA / "sessions-cache.json"
+    try:
+        cache = json.loads(cache_path.read_text())
+    except Exception:
+        cache = {}
+    files = []
+    for p in base.glob("*/*.jsonl"):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if st.st_mtime >= cutoff:
+            files.append((str(p), st.st_mtime, st.st_size))
+    files.sort(key=lambda x: x[1], reverse=True)
+    files = files[:limit]
+    out, newcache = [], {}
+    for path, mtime, size in files:
+        key = f"{path}:{int(mtime)}:{size}"
+        meta = cache.get(key) or _session_meta(path)
+        newcache[key] = meta
+        out.append({
+            "id": meta["id"], "file": path, "cwd": meta.get("cwd"),
+            "title": meta.get("title") or meta.get("first") or meta["id"][:8],
+            "project": os.path.basename(meta.get("cwd") or "") or None,
+            "updated": int(mtime * 1000),
+        })
+    DATA.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps(newcache))
+    write_json("sessions.json", {"synced_at": now_iso(), "sessions": out})
+    return f"{len(out)} sessions"
+
+
 # ---------------------------------------------------------------- main
 
 SOURCES = {"jira": (sync_jira, "jira.json"), "time": (sync_time, "time.json"),
            "cal": (sync_cal, "calendar.json"), "gocd": (sync_gocd, "gocd.json"),
-           "slack": (sync_slack, "slack.json")}
+           "slack": (sync_slack, "slack.json"), "sessions": (sync_sessions, "sessions.json")}
 
 
 def run_source(source, if_older):

@@ -5,13 +5,13 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import {
-  exec, theme, home, appHome, readTextFile, checking, setBadge, window as hwin,
+  exec, run, theme, home, appHome, readTextFile, checking, setBadge, window as hwin,
 } from "herdr";
 
 const SYNC_MS = 15 * 60 * 1000; // drive the sync this often while visible
 const FRESH_S = 15 * 60 - 20;   // but only refresh sources older than this (seconds)
 const AGING_DAYS = 7;           // an In-Progress ticket untouched this long is "aging"
-const DATA_FILES = ["jira", "time", "tasks", "calendar", "gocd", "slack", "status"];
+const DATA_FILES = ["jira", "time", "tasks", "calendar", "gocd", "slack", "sessions", "status"];
 
 // ---- Jira workflow stages (Optimy) --------------------------------------
 // Where a ticket sits, and whether the next move is mine.
@@ -128,7 +128,24 @@ export default class CommandCenter extends View {
   site() { return this.d.jira?.site ?? ""; }
   myMove() { return this.issues().filter((i) => MY_MOVE.has(i.status)); }
   needsYou() { return this.myMove().length + (this.d.slack?.mentions ?? 0); }
+  sessions() { return this.d.sessions?.sessions ?? []; }
   open(url) { if (url) exec("open", [url]).catch(() => {}); }
+
+  // Resume a Claude Code session in a new Herdr tab, in the folder it ran in.
+  resume(s) {
+    run("tab.new", { folder: s.cwd || home(), name: (s.title || s.id).slice(0, 40),
+      focus: true, argv: ["claude", "--resume", s.id] });
+  }
+
+  // Delete a session transcript. Two-click: first arms, second removes.
+  delSession(s, cx) {
+    if (this.pendDel !== s.id) { this.pendDel = s.id; cx.notify(); return; }
+    this.pendDel = null;
+    cx.spawn(async (cx) => {
+      await exec("rm", ["-f", s.file]).catch(() => null);
+      this.sync(cx, true);   // re-scan so the row disappears
+    });
+  }
 
   // A KPI tile.
   tile(t, { label, value, sub, accent, dot, onClick, id }) {
@@ -321,6 +338,29 @@ export default class CommandCenter extends View {
             .child(taskGroup("Todo", "○", tk.todo ?? [], t.accent))
       );
 
+    // ---- sessions card (Claude Code sessions, recent first — click to resume, ✕ to delete)
+    const sess = this.sessions();
+    const sessRow = (s) => {
+      const armed = this.pendDel === s.id;
+      return h_flex().id(`se-${s.id}`).gap(8).items_center().py(5).px(6).rounded(6).hover((x) => x.bg(t.raised))
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .hover((x) => x.opacity(0.85)).on_click(() => this.resume(s))
+          .child(div().truncate().text_size(12.5).text_color(t.foreground).child(s.title || s.id.slice(0, 8)))
+          .child(div().truncate().text_size(10.5).text_color(t.dim).child(`${s.project || "~"} · ${ago(s.updated)}`)))
+        .child(div().id(`se-del-${s.id}`).flex_none().text_size(armed ? 11 : 13).px(4).font_semibold()
+          .text_color(armed ? t.blocked : t.dim).hover((x) => x.text_color(t.blocked))
+          .on_click((_e, cx) => this.delSession(s, cx)).child(armed ? "delete?" : "✕"));
+    };
+    const sessErr = this.d.status?.sessions?.error;
+    const sessionsCard = v_flex().gap(8).p(16).rounded(12).bg(t.surface).border(1).border_color(t.border)
+      .child(h_flex().items_center()
+        .child(H("Sessions")).child(div().flex_1())
+        .child(div().text_size(12).text_color(t.dim).child(String(sess.length))))
+      .child(
+        sessErr ? div().text_size(12.5).text_color(t.dim).child("sessions unavailable")
+        : sess.length === 0 ? div().text_size(12.5).text_color(t.dim).child(this.loadedAt ? "no recent sessions" : "loading…")
+        : v_flex().gap(2).children(sess.map(sessRow)));
+
     return v_flex().id("root").size_full().bg(t.canvas).p(18).gap(14).overflow_y_scroll()
       .child(header)
       .child(tiles)
@@ -328,6 +368,6 @@ export default class CommandCenter extends View {
         .child(v_flex().flex_1().gap(14).child(board)
           .when(Boolean(linkedCard), (el) => el.child(linkedCard))
           .when(Boolean(watchingCard), (el) => el.child(watchingCard)))
-        .child(v_flex().w(300).gap(14).child(calCard).child(tasksCard)));
+        .child(v_flex().w(300).gap(14).child(calCard).child(tasksCard).child(sessionsCard)));
   }
 }
