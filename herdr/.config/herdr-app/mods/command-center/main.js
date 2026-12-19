@@ -266,45 +266,39 @@ export default class CommandCenter extends View {
           .child(div().text_size(12.5).text_color(t.dim).child(this.loadedAt ? "no open tickets 🎉" : "loading…"))
       : v_flex().gap(12).children(STAGE_ORDER.filter((s) => byStage.get(s).length).map(section));
 
-    // ---- linked: my tickets that link to another issue, with the linked issue's live status
-    const linked = issues.filter((i) => (i.links?.length ?? 0) > 0);
-    const linkRow = (i) =>
-      v_flex().id(`lk-${i.key}`).gap(5).py(6).px(6).rounded(6).hover((s) => s.bg(t.raised))
-        .child(h_flex().gap(10).items_center()
-          .child(div().size(7).rounded(4).bg(stageColor(t, stageOf(i), i.status)))
-          .child(div().w(104).text_size(12.5).font_semibold().text_color(t.accent)
-            .hover((s) => s.text_color(t.foreground)).on_click(() => this.open(`${site}/browse/${i.key}`)).child(i.key))
-          .child(div().flex_1().truncate().text_size(13).text_color(t.foreground).child(i.summary ?? ""))
-          .child(div().text_size(11).text_color(t.dim).child(i.status ?? "")))
-        .child(v_flex().gap(3).pl(26).children(i.links.map((l) =>
-          h_flex().gap(8).items_center()
-            .child(div().w(90).flex_none().truncate().text_size(11).text_color(t.dim).child(l.rel ?? "linked"))
-            .child(div().w(100).flex_none().text_size(12).font_semibold().text_color(t.accent)
-              .hover((s) => s.text_color(t.foreground)).on_click(() => this.open(`${site}/browse/${l.key}`)).child(l.key))
-            .child(h_flex().w(118).flex_none().gap(5).items_center()
-              .child(div().size(7).rounded(4).flex_none().bg(stageColor(t, stageOf(l), l.status)))
-              .child(div().truncate().text_size(11).font_semibold().text_color(stageColor(t, stageOf(l), l.status)).child(l.status ?? "?")))
-            .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(l.summary ?? "")))));
-    const linkedCard = jerr || linked.length === 0 ? null
-      : card("linked", t.working, "Linked",
-          div().text_size(12).text_color(t.dim).child(String(linked.length)),
-          v_flex().gap(2).children(linked.map(linkRow)));
-
-    // ---- watching: every ticket I watch, most-recently-updated first
-    const watching = this.watching().slice().sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0));
-    const watchRow = (i) =>
-      h_flex().id(`w-${i.key}`).gap(10).items_center().py(4).px(6).rounded(6)
+    // ---- watching: everything I watch + my assigned tickets that have links (deduped),
+    // newest first, each row showing its linked issues + live status inline when present.
+    const watchKeys = new Set(this.watching().map((i) => i.key));
+    const extraLinked = issues.filter((i) => (i.links?.length ?? 0) > 0 && !watchKeys.has(i.key));
+    const combined = [...this.watching(), ...extraLinked]
+      .sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0));
+    const linkLine = (l) =>
+      h_flex().gap(8).items_center()
+        .child(div().w(90).flex_none().truncate().text_size(11).text_color(t.dim).child(l.rel ?? "linked"))
+        .child(div().w(100).flex_none().text_size(12).font_semibold().text_color(t.accent)
+          .hover((s) => s.text_color(t.foreground)).on_click(() => this.open(`${site}/browse/${l.key}`)).child(l.key))
+        .child(h_flex().w(118).flex_none().gap(5).items_center()
+          .child(div().size(7).rounded(4).flex_none().bg(stageColor(t, stageOf(l), l.status)))
+          .child(div().truncate().text_size(11).font_semibold().text_color(stageColor(t, stageOf(l), l.status)).child(l.status ?? "?")))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(l.summary ?? ""));
+    const watchRow = (i) => {
+      const head = h_flex().gap(10).items_center().py(4).px(6).rounded(6)
         .hover((s) => s.bg(t.raised)).on_click(() => this.open(`${site}/browse/${i.key}`))
-        .child(div().size(7).rounded(4).bg(stageColor(t, stageOf(i), i.status)))
-        .child(div().w(104).text_size(12.5).font_semibold().text_color(t.accent).child(i.key))
-        .child(div().flex_1().truncate().text_size(13).text_color(t.foreground).child(i.summary ?? ""))
-        .child(div().w(120).truncate().text_size(11).text_color(t.dim).child(i.status ?? ""))
-        .child(div().w(44).text_size(11).text_color(t.dim).child(ago(Date.parse(i.updated || 0))));
+        .child(div().size(7).rounded(4).flex_none().bg(stageColor(t, stageOf(i), i.status)))
+        .child(div().w(104).flex_none().text_size(12.5).font_semibold().text_color(t.accent).child(i.key))
+        .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(i.summary ?? ""))
+        .child(div().w(104).flex_none().truncate().text_size(11).text_color(t.dim).child(i.status ?? ""))
+        .child(div().w(44).flex_none().text_size(11).text_color(t.dim).child(ago(Date.parse(i.updated || 0))));
+      if ((i.links?.length ?? 0) === 0) return head;
+      return v_flex().id(`w-${i.key}`).gap(3).py(3)
+        .child(head)
+        .child(v_flex().gap(3).pl(26).children(i.links.map(linkLine)));
+    };
     const watchingCard = jerr ? null : card("watching", t.accent, "Watching",
-      div().text_size(12).text_color(t.dim).child(`${watching.length}${this.d.jira?.watchingMore ? "+" : ""}`),
-      watching.length === 0
-        ? div().text_size(12.5).text_color(t.dim).child(this.loadedAt ? "not watching anything" : "loading…")
-        : v_flex().gap(2).children(watching.map(watchRow)));
+      div().text_size(12).text_color(t.dim).child(`${combined.length}${this.d.jira?.watchingMore ? "+" : ""}`),
+      combined.length === 0
+        ? div().text_size(12.5).text_color(t.dim).child(this.loadedAt ? "nothing to track" : "loading…")
+        : v_flex().gap(2).children(combined.map(watchRow)));
 
     // ---- calendar card
     const cal = this.d.calendar || {};
@@ -370,7 +364,6 @@ export default class CommandCenter extends View {
       .child(tiles)
       .child(h_flex().gap(12).items_start()
         .child(v_flex().flex_1().min_w(0).gap(14).child(board)
-          .when(Boolean(linkedCard), (el) => el.child(linkedCard))
           .when(Boolean(watchingCard), (el) => el.child(watchingCard)))
         .child(v_flex().w(300).flex_none().gap(14).child(sessionsCard).child(calCard).child(tasksCard)));
   }
