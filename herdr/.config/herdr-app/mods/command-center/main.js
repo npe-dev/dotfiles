@@ -242,13 +242,13 @@ export default class CommandCenter extends View {
           .child(div().text_size(11).text_color(t.dim).child(i.status ?? "")))
         .child(v_flex().gap(3).pl(26).children(i.links.map((l) =>
           h_flex().gap(8).items_center()
-            .child(div().w(96).truncate().text_size(11).text_color(t.dim).child(l.rel ?? "linked"))
-            .child(div().w(104).text_size(12).font_semibold().text_color(t.accent)
+            .child(div().w(90).flex_none().truncate().text_size(11).text_color(t.dim).child(l.rel ?? "linked"))
+            .child(div().w(100).flex_none().text_size(12).font_semibold().text_color(t.accent)
               .hover((s) => s.text_color(t.foreground)).on_click(() => this.open(`${site}/browse/${l.key}`)).child(l.key))
-            .child(div().flex_1().truncate().text_size(12).text_color(t.muted).child(l.summary ?? ""))
-            .child(h_flex().gap(5).items_center().flex_none()
-              .child(div().size(6).rounded(3).bg(stageColor(t, stageOf(l), l.status)))
-              .child(div().text_size(11).text_color(t.foreground).child(l.status ?? "?"))))));
+            .child(h_flex().w(118).flex_none().gap(5).items_center()
+              .child(div().size(7).rounded(4).flex_none().bg(stageColor(t, stageOf(l), l.status)))
+              .child(div().truncate().text_size(11).font_semibold().text_color(stageColor(t, stageOf(l), l.status)).child(l.status ?? "?")))
+            .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(l.summary ?? "")))));
     const linkedCard = jerr || linked.length === 0 ? null
       : v_flex().gap(8).p(16).rounded(12).bg(t.surface).border(1).border_color(t.border)
           .child(h_flex().items_center()
